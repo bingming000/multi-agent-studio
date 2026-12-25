@@ -16,7 +16,7 @@
           <div class="brand-title">Multi-Agent Studio</div>
           <div class="brand-subtitle">多模型主从指挥台</div>
         </div>
-        <span id="wb-status-badge" class="status-pill pending" title="本地 WorkBuddy / CodeBuddy CLI 状态">
+        <span id="wb-status-badge" class="status-pill pending" title="本地模型通道状态">
           <span class="dot"></span>
           <span class="label">检测中...</span>
         </span>
@@ -105,7 +105,7 @@
         <footer class="composer-wrap">
           <div class="quick-chips">
             <button class="chip" data-prompt="请让架构分析师和代码工程师协作，设计一个轻量级本地待办清单 Web 应用的模块架构与核心代码，最后让质检员审查潜在风险并由你汇总。">💡 协同设计待办应用</button>
-            <button class="chip" data-prompt="帮我拆解如何用 DeepSeek Flash 做低成本日常编程助手、主模型只负责规划和验收的最佳工作流，给出可落地的提示词模板。">💰 省 Token 工作流方案</button>
+            <button class="chip" data-prompt="帮我设计一套「主模型规划验收 + 轻量级子模型并行执行」的高性价比多 Agent 协作工作流，给出角色分工与提示词模板。">💰 省 Token 工作流方案</button>
             <button class="chip" data-prompt="请分析当前工作区目录的文件结构，找出主要模块并给出改进建议。（若需读文件请先开启上方工作区模式）">📁 分析当前目录结构</button>
           </div>
           <div class="composer">
@@ -147,7 +147,7 @@
       </div>
       <div class="modal-body">
         <p class="modal-hint">
-          💡 本地 <strong>WorkBuddy / CodeBuddy CLI</strong> 已自动接入，无需填写 Key 即可直接调用 <code>deepseek-v4-pro</code>、<code>deepseek-v4.1-flash</code>、<code>kimi-k3.2-flash</code> 等模型。所有 Key 仅保存在本机 <code>data/config.json</code> 中。
+          💡 支持同时配置多个模型供应商（本地 CLI、官方 API、OpenAI 兼容接口或中转站），所有 API Key 仅保存在本机 <code>data/config.json</code> 中，不会上传第三方。
         </p>
         <div id="providers-editor" class="providers-editor"></div>
       </div>

@@ -167,11 +167,11 @@
     const badge = $('#wb-status-badge');
     if (state.workbuddyCli?.available) {
       badge.className = 'status-pill ok';
-      badge.querySelector('.label').textContent = 'WorkBuddy DeepSeek 已就绪';
+      badge.querySelector('.label').textContent = '本地通道已就绪';
       badge.title = `CLI: ${state.workbuddyCli.binPath}`;
     } else {
       badge.className = 'status-pill warn';
-      badge.querySelector('.label').textContent = '未检测到 WorkBuddy CLI';
+      badge.querySelector('.label').textContent = '本地通道未检测到';
     }
 
     const usage = state.currentSession?.usage || { main: {}, sub: {} };
@@ -386,12 +386,12 @@
       el.innerHTML = `
         <div class="empty-state">
           <div style="font-size:44px">🚀</div>
-          <h2>欢迎使用 Multi-Agent Studio 多模型主从指挥台</h2>
-          <p>左侧可随时热切换<strong>主模型</strong>与<strong>子模型</strong>。已默认接入你本机登录的 <strong>WorkBuddy DeepSeek</strong>，无需额外 API Key 即可体验「主 AI 拆解指挥 → 子 AI 并行省 Token 执行 → 主 AI 审核汇总」。</p>
+          <h2>Multi-Agent Studio · 多模型主从指挥台</h2>
+          <p>在左侧自由配置并热切换<strong>主模型</strong>与<strong>子模型</strong>，让主 AI 负责拆解规划、派单调度与审核验收，子 AI 并行执行具体任务，直观追踪对话流、行动步骤与 Token 分配。</p>
           <div class="empty-badges">
-            <span class="empty-badge">✓ WorkBuddy / DeepSeek 本地免 Key</span>
-            <span class="empty-badge">✓ Gemini & DeepSeek 官方 API</span>
-            <span class="empty-badge">✓ 实时主从对话与动作追踪</span>
+            <span class="empty-badge">✓ 多模型自由混搭与热切换</span>
+            <span class="empty-badge">✓ 主从派单与并行协作</span>
+            <span class="empty-badge">✓ 实时对话流与动作追踪</span>
             <span class="empty-badge">✓ 工作区工具 + 人工审批开关</span>
           </div>
         </div>
@@ -860,7 +860,7 @@
             </label>
             <label class="form-field">
               <span>API Key ${p.hasKey ? '<span style="color:var(--green)">(已保存，留空不修改)</span>' : ''}</span>
-              <input type="password" class="pv-key" value="${esc(p.apiKey || '')}" placeholder="输入 sk-... 或 Gemini Key" />
+              <input type="password" class="pv-key" value="${esc(p.apiKey || '')}" placeholder="输入 API Key" />
             </label>
           ` : ''}
           ${p.type === 'codebuddy-cli' ? `

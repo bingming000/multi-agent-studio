@@ -78,7 +78,7 @@ async function callMockProvider({ provider, model, systemPrompt, messages, signa
         '- **方案与实现**：已完成模块拆解与示例代码输出，结构清晰可直接落地。',
         '- **审查与优化**：已识别输入校验、错误处理与 Token 成本控制等关键注意点。',
         '',
-        '> 提示：当前为演示模拟模式。你可以在左侧直接切换为 **WorkBuddy / CodeBuddy (deepseek-v4.1-flash)** 或填入 Gemini/DeepSeek Key 来体验真实多模型指挥。'
+        '> 提示：当前为演示模拟模式。你可以在左侧切换为已配置的模型供应商，或在右上角「API 与模型设置」中接入任意模型。'
       ].join('\n')
     }, null, 2);
   } else {
