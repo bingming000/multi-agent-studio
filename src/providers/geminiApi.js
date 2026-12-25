@@ -102,4 +102,39 @@ async function callGeminiApi({ provider, model, systemPrompt, messages, temperat
   };
 }
 
-module.exports = { callGeminiApi };
+function geminiPriority(id) {
+  if (/^gemini-4/i.test(id)) return 0;
+  if (/^gemini-helium/i.test(id)) return 1;
+  if (/^gemini-3/i.test(id)) return 2;
+  if (/^gemini-2\.5/i.test(id)) return 3;
+  return 4;
+}
+
+async function fetchGeminiModels(provider) {
+  const apiKey = String((provider && provider.apiKey) || '').trim();
+  if (!apiKey) {
+    throw new Error('请先填写 Google Gemini API Key 再拉取最新模型列表。');
+  }
+  const baseUrl = String((provider && provider.baseUrl) || 'https://generativelanguage.googleapis.com/v1beta').replace(/\/+$/, '');
+  const endpoint = `${baseUrl}/models?pageSize=100&key=${encodeURIComponent(apiKey)}`;
+  const res = await fetch(endpoint, { method: 'GET' });
+  if (!res.ok) {
+    const errText = await res.text();
+    throw new Error(`拉取 Gemini 模型失败 (${res.status}): ${errText.slice(0, 300)}`);
+  }
+  const json = await res.json();
+  const raw = Array.isArray(json.models) ? json.models : [];
+  const filtered = raw
+    .filter((m) => Array.isArray(m.supportedGenerationMethods) && m.supportedGenerationMethods.includes('generateContent'))
+    .map((m) => String(m.name || '').replace(/^models\//, '').trim())
+    .filter(Boolean);
+
+  return Array.from(new Set(filtered)).sort((a, b) => {
+    const pa = geminiPriority(a);
+    const pb = geminiPriority(b);
+    if (pa !== pb) return pa - pb;
+    return a.localeCompare(b);
+  });
+}
+
+module.exports = { callGeminiApi, fetchGeminiModels };

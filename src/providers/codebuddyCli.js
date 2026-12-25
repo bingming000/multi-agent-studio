@@ -55,7 +55,81 @@ function buildFlatPrompt(messages) {
   }).join('\n\n---\n\n');
 }
 
-function callCodeBuddyCli({ provider, model, systemPrompt, messages, signal, onDelta, dataDir }) {
+function summarizeCliTool(name, input = {}) {
+  const inp = input && typeof input === 'object' ? input : {};
+  switch (name) {
+    case 'Read':
+      return `读取 ${inp.file_path || inp.path || '文件'}`;
+    case 'Edit':
+      return `编辑 ${inp.file_path || inp.path || '文件'}`;
+    case 'Write':
+      return `写入 ${inp.file_path || inp.path || '文件'}`;
+    case 'Glob':
+      return `查找文件 ${inp.pattern || ''}`.trim();
+    case 'Grep':
+      return `搜索内容 ${inp.pattern || ''}`.trim();
+    case 'Bash':
+    case 'PowerShell':
+      return `执行命令: ${String(inp.command || '').slice(0, 80)}`;
+    default:
+      return `调用 ${name}`;
+  }
+}
+
+function flattenToolResultContent(content) {
+  let raw = '';
+  if (typeof content === 'string') {
+    raw = content;
+  } else if (Array.isArray(content)) {
+    raw = content
+      .map((item) => {
+        if (typeof item === 'string') return item;
+        if (item && typeof item.text === 'string') return item.text;
+        return '';
+      })
+      .filter(Boolean)
+      .join('\n');
+  } else if (content !== null && content !== undefined) {
+    try { raw = JSON.stringify(content, null, 2); } catch { raw = String(content); }
+  }
+  const maxBytes = 12 * 1024;
+  if (Buffer.byteLength(raw, 'utf8') > maxBytes) {
+    return `${raw.slice(0, maxBytes)}\n... [输出已截断]`;
+  }
+  return raw;
+}
+
+function extractToolEventsFromCliEvent(ev) {
+  const events = [];
+  if (!ev || !ev.message || !Array.isArray(ev.message.content)) return events;
+  if (ev.type === 'assistant') {
+    for (const block of ev.message.content) {
+      if (block && block.type === 'tool_use' && block.name) {
+        events.push({
+          phase: 'start',
+          id: block.id || `cli-${crypto.randomUUID().slice(0, 8)}`,
+          tool: block.name,
+          args: block.input || {},
+          summary: summarizeCliTool(block.name, block.input)
+        });
+      }
+    }
+  } else if (ev.type === 'user') {
+    for (const block of ev.message.content) {
+      if (block && block.type === 'tool_result' && block.tool_use_id) {
+        events.push({
+          phase: 'done',
+          id: block.tool_use_id,
+          output: flattenToolResultContent(block.content),
+          isError: Boolean(block.is_error)
+        });
+      }
+    }
+  }
+  return events;
+}
+
+function callCodeBuddyCli({ provider, model, systemPrompt, messages, signal, onDelta, onToolEvent, workspaceAccess, dataDir }) {
   return new Promise((resolve, reject) => {
     const binPath = resolveCodeBuddyBin();
     if (!binPath) {
@@ -75,15 +149,33 @@ function callCodeBuddyCli({ provider, model, systemPrompt, messages, signal, onD
       try { fs.mkdirSync(sub, { recursive: true }); } catch { /* ignore */ }
     }
 
+    const wsMode = (workspaceAccess && workspaceAccess.mode) || 'none';
+    const wsCwd = (workspaceAccess && workspaceAccess.cwd && fs.existsSync(workspaceAccess.cwd))
+      ? workspaceAccess.cwd
+      : undefined;
+
     let sysFile = null;
     const args = [
       binPath,
       '-p',
       '--model', model || 'deepseek-v4.1-flash',
       '--output-format', 'stream-json',
-      '--verbose',
-      '--disallowedTools', DISALLOWED_TOOLS
+      '--verbose'
     ];
+
+    if (wsMode === 'readonly') {
+      args.push('--permission-mode', 'bypassPermissions');
+      if (wsCwd) args.push('--add-dir', wsCwd);
+      args.push('--allowedTools', 'Read', 'Glob', 'Grep');
+      args.push('--disallowedTools', 'Agent,Bash,PowerShell,Edit,Write,NotebookEdit,WebFetch,WebSearch');
+    } else if (wsMode === 'full') {
+      args.push('--permission-mode', 'bypassPermissions');
+      if (wsCwd) args.push('--add-dir', wsCwd);
+      args.push('--allowedTools', 'Read', 'Glob', 'Grep', 'Edit', 'Write', 'Bash', 'PowerShell');
+      args.push('--disallowedTools', 'Agent,WebFetch,WebSearch');
+    } else {
+      args.push('--disallowedTools', DISALLOWED_TOOLS);
+    }
 
     if (systemPrompt && String(systemPrompt).trim()) {
       sysFile = path.join(tmpDir, `sys-${crypto.randomUUID()}.txt`);
@@ -104,11 +196,13 @@ function callCodeBuddyCli({ provider, model, systemPrompt, messages, signal, onD
     };
 
     const startTime = Date.now();
-    const child = spawn(process.execPath, args, {
+    const spawnOpts = {
       env,
       stdio: ['pipe', 'pipe', 'pipe'],
       windowsHide: true
-    });
+    };
+    if (wsCwd) spawnOpts.cwd = wsCwd;
+    const child = spawn(process.execPath, args, spawnOpts);
 
     let settled = false;
     let stdoutBuf = '';
@@ -171,12 +265,21 @@ function callCodeBuddyCli({ provider, model, systemPrompt, messages, signal, onD
             if (onDelta) onDelta({ type: 'text', text: block.text });
           }
         }
+        if (onToolEvent) {
+          for (const te of extractToolEventsFromCliEvent(ev)) {
+            onToolEvent(te);
+          }
+        }
         if (ev.message.usage) {
           usage = {
             inputTokens: Number(ev.message.usage.input_tokens || usage.inputTokens),
             outputTokens: Number(ev.message.usage.output_tokens || usage.outputTokens),
             cacheReadTokens: Number(ev.message.usage.cache_read_input_tokens || usage.cacheReadTokens)
           };
+        }
+      } else if (ev.type === 'user' && onToolEvent) {
+        for (const te of extractToolEventsFromCliEvent(ev)) {
+          onToolEvent(te);
         }
       } else if (ev.type === 'result') {
         if (ev.is_error) {
@@ -234,7 +337,7 @@ function callCodeBuddyCli({ provider, model, systemPrompt, messages, signal, onD
       settled = true;
       cleanup();
 
-      const text = fullText || finalResultText;
+      const text = finalResultText || fullText;
       if (code !== 0 && !text) {
         reject(new Error(`WorkBuddy CLI 退出码 ${code}: ${stderrBuf.trim() || '未知错误'}`));
         return;
@@ -260,9 +363,66 @@ function callCodeBuddyCli({ provider, model, systemPrompt, messages, signal, onD
   });
 }
 
+function fetchCodeBuddyModels(provider) {
+  return new Promise((resolve, reject) => {
+    const binPath = resolveCodeBuddyBin();
+    if (!binPath) {
+      reject(new Error('未找到本地 WorkBuddy / CodeBuddy CLI，请检查安装路径。'));
+      return;
+    }
+    const cbcHome = (provider && provider.cbcHome) || DEFAULT_CBC_HOME;
+    const env = {
+      ...process.env,
+      NODE_OPTIONS: '',
+      USERPROFILE: cbcHome,
+      HOME: cbcHome,
+      LOCALAPPDATA: path.join(cbcHome, 'AppData', 'Local'),
+      APPDATA: path.join(cbcHome, 'AppData', 'Roaming'),
+      TEMP: path.join(cbcHome, 'Tmp'),
+      TMP: path.join(cbcHome, 'Tmp'),
+      CODEBUDDY_CONFIG_DIR: path.join(cbcHome, '.codebuddy')
+    };
+    const child = spawn(process.execPath, [binPath, '--help'], {
+      env,
+      stdio: ['ignore', 'pipe', 'pipe'],
+      windowsHide: true
+    });
+    let out = '';
+    let err = '';
+    child.stdout.on('data', (d) => { out += d.toString('utf8'); });
+    child.stderr.on('data', (d) => { err += d.toString('utf8'); });
+    child.on('error', (e) => reject(new Error(`调用 CLI 失败: ${e.message}`)));
+    child.on('close', (code) => {
+      const m = out.match(/Currently supported:\s*\(([^)]+)\)/i);
+      if (!m) {
+        reject(new Error(code !== 0 ? `CLI 退出码 ${code}: ${err.trim()}` : '未在 CLI --help 输出中解析到模型列表。'));
+        return;
+      }
+      const models = m[1]
+        .split(',')
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const unique = Array.from(new Set(models));
+      const preferred = ['deepseek-v4-pro', 'deepseek-v4.1-flash', 'qwen4-max', 'kimi-k3.1-pro', 'kimi-k3.2-flash', 'glm-5.4', 'glm-5.3-flash', 'minimax-m4', 'hy4.1-flash'];
+      unique.sort((a, b) => {
+        const ia = preferred.indexOf(a);
+        const ib = preferred.indexOf(b);
+        if (ia !== -1 && ib !== -1) return ia - ib;
+        if (ia !== -1) return -1;
+        if (ib !== -1) return 1;
+        return a.localeCompare(b);
+      });
+      resolve(unique);
+    });
+  });
+}
+
 module.exports = {
   callCodeBuddyCli,
+  fetchCodeBuddyModels,
   resolveCodeBuddyBin,
   getWorkBuddyStatus,
+  summarizeCliTool,
+  extractToolEventsFromCliEvent,
   DISALLOWED_TOOLS
 };

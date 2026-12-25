@@ -5,7 +5,7 @@ const path = require('node:path');
 const http = require('node:http');
 const { ConfigStore } = require('./src/configStore');
 const { Orchestrator } = require('./src/orchestrator');
-const { testProviderConnection, getWorkBuddyStatus } = require('./src/providers');
+const { testProviderConnection, fetchProviderModels, getWorkBuddyStatus } = require('./src/providers');
 
 const MIME_TYPES = {
   '.html': 'text/html; charset=utf-8',
@@ -136,6 +136,74 @@ function createApp({ dataDir } = {}) {
           return;
         }
         const result = await testProviderConnection(provider, body.model, configStore.dataDir);
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (pathname === '/api/providers/fetch-models' && method === 'POST') {
+        const body = await readBody(req);
+        const provider = configStore.getProvider(body.providerId);
+        if (!provider) {
+          sendJson(res, 404, { ok: false, error: '未找到指定供应商' });
+          return;
+        }
+        const result = await fetchProviderModels(provider);
+        if (result.ok && result.models.length > 0 && body.save !== false) {
+          const cur = configStore.getConfig();
+          const nextProviders = cur.providers.map((p) =>
+            p.id === provider.id ? { ...p, models: result.models } : p
+          );
+          const updatedCfg = configStore.updateConfig({ providers: nextProviders });
+          sendJson(res, 200, { ...result, config: updatedCfg });
+          return;
+        }
+        sendJson(res, 200, result);
+        return;
+      }
+
+      if (pathname === '/api/providers/merge-presets' && method === 'POST') {
+        configStore.mergeDefaultPresets(true);
+        sendJson(res, 200, {
+          ok: true,
+          config: configStore.getSanitizedConfig()
+        });
+        return;
+      }
+
+      // Bridge APIs (Direct Sub-AI Dispatch & MCP External Commander)
+      if (pathname === '/api/bridge/info' && method === 'GET') {
+        const addr = server.address();
+        const activePort = (addr && typeof addr === 'object' && addr.port) || Number(process.env.PORT || 3890);
+        sendJson(res, 200, {
+          studioUrl: `http://127.0.0.1:${activePort}`,
+          mcpScriptPath: path.resolve(__dirname, 'mcp-server.js'),
+          nodePath: process.execPath,
+          subAgents: configStore.getConfig().subAgents
+        });
+        return;
+      }
+
+      if (pathname === '/api/bridge/start' && method === 'POST') {
+        const body = await readBody(req);
+        const result = orchestrator.startExternalRun(body);
+        sendJson(res, 201, result);
+        return;
+      }
+
+      if (pathname === '/api/bridge/dispatch' && method === 'POST') {
+        const body = await readBody(req);
+        const wait = body.wait !== false;
+        const result = await orchestrator.dispatchDirect({
+          ...body,
+          wait
+        });
+        sendJson(res, wait ? 200 : 202, result);
+        return;
+      }
+
+      if (pathname === '/api/bridge/complete' && method === 'POST') {
+        const body = await readBody(req);
+        const result = orchestrator.completeExternalRun(body);
         sendJson(res, 200, result);
         return;
       }

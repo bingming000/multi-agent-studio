@@ -26,7 +26,9 @@ function createDefaultConfig() {
           'glm-5.4',
           'glm-5.3-flash',
           'minimax-m4',
-          'hy4.1-flash'
+          'hy4.1-flash',
+          'step-5',
+          'mimo-v2.6-pro'
         ]
       },
       {
@@ -37,10 +39,41 @@ function createDefaultConfig() {
         baseUrl: 'https://generativelanguage.googleapis.com/v1beta',
         apiKey: '',
         models: [
+          'gemini-4-carbon',
+          'gemini-4-neon',
+          'gemini-4-hydrogen',
+          'gemini-helium',
+          'gemini-3.8-flash',
           'gemini-2.5-pro',
-          'gemini-2.5-flash',
-          'gemini-2.5-flash-lite',
-          'gemini-2.0-flash'
+          'gemini-2.5-flash'
+        ]
+      },
+      {
+        id: 'openai',
+        name: 'OpenAI 官方 API',
+        type: 'openai-compat',
+        enabled: true,
+        baseUrl: 'https://api.openai.com/v1',
+        apiKey: '',
+        models: [
+          'gpt-6.3-astra',
+          'gpt-6.2-sol',
+          'gpt-6.1-terra',
+          'gpt-6-luna'
+        ]
+      },
+      {
+        id: 'anthropic',
+        name: 'Anthropic Claude API',
+        type: 'anthropic',
+        enabled: true,
+        baseUrl: 'https://api.anthropic.com/v1',
+        apiKey: '',
+        models: [
+          'claude-opus-5-6',
+          'claude-sonnet-5-6',
+          'claude-fable-5-2',
+          'claude-haiku-5-5'
         ]
       },
       {
@@ -51,21 +84,28 @@ function createDefaultConfig() {
         baseUrl: 'https://api.deepseek.com/v1',
         apiKey: '',
         models: [
-          'deepseek-chat',
-          'deepseek-reasoner'
+          'deepseek-v4-pro',
+          'deepseek-flash',
+          'deepseek-v4.1-flash'
         ]
       },
       {
         id: 'openai-compat',
-        name: '自定义中转站 / Ollama (OpenAI 兼容)',
+        name: '自定义中转站 / OpenRouter / Ollama',
         type: 'openai-compat',
         enabled: true,
         baseUrl: 'https://openrouter.ai/api/v1',
         apiKey: '',
         models: [
-          'deepseek/deepseek-chat',
-          'google/gemini-2.5-flash',
-          'google/gemini-2.5-pro'
+          'google/gemini-4-carbon',
+          'google/gemini-4-neon',
+          'google/gemini-3.8-flash',
+          'openai/gpt-6.3-astra',
+          'openai/gpt-6.2-sol',
+          'anthropic/claude-opus-5-6',
+          'anthropic/claude-sonnet-5-6',
+          'deepseek/deepseek-v4-pro',
+          'deepseek/deepseek-flash'
         ]
       },
       {
@@ -76,9 +116,10 @@ function createDefaultConfig() {
         baseUrl: '',
         apiKey: '',
         models: [
-          'mock-gemini-pro',
-          'mock-deepseek-chat',
-          'mock-deepseek-reasoner'
+          'mock-gemini-4-neon',
+          'mock-deepseek-flash',
+          'mock-claude-sonnet',
+          'mock-gpt-6'
         ]
       }
     ],
@@ -194,12 +235,56 @@ class ConfigStore {
     const mergedProviders = Array.isArray(loaded.providers) && loaded.providers.length > 0
       ? loaded.providers
       : defaults.providers;
-    return {
+    const cfg = {
       providers: mergedProviders,
       mainAgent: { ...defaults.mainAgent, ...(loaded.mainAgent || {}) },
       subAgents: Array.isArray(loaded.subAgents) ? loaded.subAgents : defaults.subAgents,
       workspace: { ...defaults.workspace, ...(loaded.workspace || {}) }
     };
+    this.config = cfg;
+    this.mergeDefaultPresets(true);
+    return this.config;
+  }
+
+  mergeDefaultPresets(persist = true) {
+    const defaults = createDefaultConfig();
+    let changed = false;
+    const byId = new Map(this.config.providers.map((p) => [p.id, p]));
+
+    for (const def of defaults.providers) {
+      const existing = byId.get(def.id);
+      if (!existing) {
+        this.config.providers.push(structuredClone(def));
+        changed = true;
+        continue;
+      }
+
+      const currentModels = Array.isArray(existing.models) ? existing.models : [];
+      let nextModels = [...currentModels];
+
+      // Replace retired DeepSeek legacy alias pair only if untouched
+      if (
+        def.id === 'deepseek' &&
+        nextModels.length === 2 &&
+        nextModels.includes('deepseek-chat') &&
+        nextModels.includes('deepseek-reasoner')
+      ) {
+        nextModels = [];
+        changed = true;
+      }
+
+      const missing = def.models.filter((m) => !nextModels.includes(m));
+      if (missing.length > 0) {
+        nextModels = [...missing, ...nextModels];
+        changed = true;
+      }
+      existing.models = nextModels;
+    }
+
+    if (changed && persist) {
+      this._writeJsonAtomic(this.configPath, this.config);
+    }
+    return changed;
   }
 
   _loadSessions() {

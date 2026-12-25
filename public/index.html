@@ -51,6 +51,7 @@
       </div>
 
       <div class="topbar-actions">
+        <button id="btn-open-mcp" class="btn btn-ghost" title="查看 Antigravity MCP 联动配置与合规说明">🔗 联动看板 (MCP)</button>
         <button id="btn-open-settings" class="btn btn-ghost">⚙ API 与模型设置</button>
         <button id="btn-new-session" class="btn btn-primary">+ 新建任务</button>
       </div>
@@ -103,6 +104,13 @@
 
         <!-- Bottom Composer -->
         <footer class="composer-wrap">
+          <div class="dispatch-mode-bar">
+            <div class="mode-tabs">
+              <button id="mode-btn-auto" class="mode-tab active" data-mode="auto">👑 主 AI 自动指挥</button>
+              <button id="mode-btn-direct" class="mode-tab" data-mode="direct">⚡ 直接调度子 AI</button>
+            </div>
+            <div id="direct-targets-bar" class="direct-targets-bar hidden"></div>
+          </div>
           <div class="quick-chips">
             <button class="chip" data-prompt="请让架构分析师和代码工程师协作，设计一个轻量级本地待办清单 Web 应用的模块架构与核心代码，最后让质检员审查潜在风险并由你汇总。">💡 协同设计待办应用</button>
             <button class="chip" data-prompt="帮我设计一套「主模型规划验收 + 轻量级子模型并行执行」的高性价比多 Agent 协作工作流，给出角色分工与提示词模板。">💰 省 Token 工作流方案</button>
@@ -152,6 +160,7 @@
         <div id="providers-editor" class="providers-editor"></div>
       </div>
       <div class="modal-footer">
+        <button id="btn-merge-presets" class="btn btn-ghost" style="margin-right:auto">✨ 补齐默认预设</button>
         <button class="btn btn-ghost" data-close-modal="settings-modal">取消</button>
         <button id="btn-save-settings" class="btn btn-primary">保存设置</button>
       </div>
@@ -205,6 +214,46 @@
         <button id="btn-delete-agent" class="btn btn-danger-outline hidden" style="margin-right:auto">删除子 AI</button>
         <button class="btn btn-ghost" data-close-modal="agent-modal">取消</button>
         <button id="btn-save-agent" class="btn btn-primary">保存角色</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MCP Linkage Modal -->
+  <div id="mcp-modal" class="modal-backdrop hidden">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h2>🔗 联动看板（标准 MCP · 合规接入）</h2>
+        <button class="icon-btn" data-close-modal="mcp-modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-hint">
+          🛡️ <strong>合规说明：</strong>本软件仅通过标准 MCP 协议接收你在外部主 AI 客户端（如 Antigravity）中主动同步的任务数据，<strong>不读取任何客户端登录凭证、不代理任何订阅额度</strong>；被调度的子 AI 完全使用你在本软件中独立配置的模型通道。
+        </p>
+        <div class="inspect-block">
+          <div class="inspect-label">1. 复制以下配置到 <code>~/.gemini/config/mcp_config.json</code>（或合并到已有 <code>mcpServers</code> 中）</div>
+          <pre id="mcp-config-code" class="inspect-pre" style="max-height:240px"></pre>
+          <div style="margin-top:8px;display:flex;justify-content:flex-end">
+            <button id="btn-copy-mcp" class="btn-mini">📋 复制配置 JSON</button>
+          </div>
+        </div>
+        <div class="inspect-block">
+          <div class="inspect-label">2. 提供的标准 MCP 工具</div>
+          <ul style="margin:4px 0 0;padding-left:18px;font-size:12.5px;color:var(--text-muted)">
+            <li><code>studio_list_subagents</code>：查询看板上当前配置的子 AI 列表</li>
+            <li><code>studio_start_task</code>：在看板记录你的任务目标</li>
+            <li><code>studio_dispatch_subagents</code>：并行派单给子 AI，实时显示进度/动作/Token 并返回结果</li>
+            <li><code>studio_record_summary</code>：将主 AI 的最终汇总写入看板并标记完成</li>
+          </ul>
+        </div>
+        <div class="inspect-block">
+          <div class="inspect-label">3. 使用方式</div>
+          <div style="font-size:12.5px;color:var(--text-muted)">
+            保持本看板服务运行 → 重启/刷新你的 MCP 客户端 → 直接在对话框说「把任务拆解派发给 Multi-Agent Studio 的子 AI 并行处理」即可在浏览器里实时观看协作全过程。也可直接在下方切换 <strong>「⚡ 直接调度子 AI」</strong> 由你本人派单。
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-primary" data-close-modal="mcp-modal">知道了</button>
       </div>
     </div>
   </div>

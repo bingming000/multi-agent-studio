@@ -13,6 +13,8 @@
     inspectorTab: 'instruction',
     liveAgentStatus: {}, // { [agentId]: 'idle' | 'running' | 'done' | 'error' }
     editingAgent: null, // { mode: 'main' | 'sub-edit' | 'sub-new', id }
+    dispatchMode: 'auto', // 'auto' | 'direct'
+    selectedDirectSubIds: new Set(),
     eventSource: null
   };
 
@@ -160,6 +162,7 @@
     renderHeader();
     renderRoster();
     renderTopology();
+    renderDispatchControls();
     if (!silent) toast('配置已保存并立即生效');
   }
 
@@ -256,7 +259,10 @@
           </div>
           <div class="agent-meta-row">
             <span>${st.calls || 0} 次 · ${fmtNum((st.inputTokens || 0) + (st.outputTokens || 0))} tok</span>
-            <button class="swap-btn" data-swap-id="${esc(sub.id)}" title="将该子模型与主模型互换">设为主模型</button>
+            <div style="display:flex;gap:4px">
+              <button class="swap-btn sub-direct-btn" data-direct-id="${esc(sub.id)}" style="border-color:rgba(56,189,248,0.4);background:var(--primary-bg);color:var(--primary)" title="在下方直接给此子 AI 派单">⚡ 派单</button>
+              <button class="swap-btn" data-swap-id="${esc(sub.id)}" title="将该子模型与主模型互换">设为主模型</button>
+            </div>
           </div>
         </div>
       `;
@@ -284,6 +290,14 @@
     });
     subList.querySelectorAll('.sub-edit-btn').forEach((btn) => {
       btn.onclick = () => openAgentModal('sub-edit', btn.dataset.subId);
+    });
+    subList.querySelectorAll('.sub-direct-btn').forEach((btn) => {
+      btn.onclick = () => {
+        state.dispatchMode = 'direct';
+        state.selectedDirectSubIds = new Set([btn.dataset.directId]);
+        renderDispatchControls();
+        $('#prompt-input').focus();
+      };
     });
     subList.querySelectorAll('.swap-btn').forEach((btn) => {
       btn.onclick = () => {
@@ -435,7 +449,10 @@
               ${actionsHtml ? `<div class="actions-list">${actionsHtml}</div>` : ''}
               ${t.error ? `<div style="color:var(--red);font-size:12px">错误：${esc(t.error)}</div>` : ''}
               ${t.output ? `<div class="sub-card-output fade md">${renderMarkdown(t.output.slice(0, 500))}</div>` : ''}
-              <div style="font-size:11px;color:var(--primary);text-align:right">点击查看完整对话与动作 ▸</div>
+              <div class="sub-card-footer">
+                <button class="sub-copy-btn" data-copy-task="${esc(t.taskId)}" data-run-id="${esc(run.id)}" data-round="${r.round}">📋 复制汇报</button>
+                <span style="font-size:11px;color:var(--primary)">点击查看完整对话与动作 ▸</span>
+              </div>
             </div>
           `;
         }).join('');
@@ -550,6 +567,19 @@
         if (codeEl) {
           navigator.clipboard?.writeText(codeEl.textContent || '');
           toast('代码已复制');
+        }
+      };
+    });
+    el.querySelectorAll('.sub-copy-btn').forEach((btn) => {
+      btn.onclick = (e) => {
+        e.stopPropagation();
+        const run = state.currentSession?.runs.find((r) => r.id === btn.dataset.runId);
+        const round = run?.rounds.find((x) => x.round === Number(btn.dataset.round));
+        const task = round?.tasks.find((t) => t.taskId === btn.dataset.copyTask);
+        if (task) {
+          const text = `### ${task.agentName} (${task.model}) · ${task.title}\n\n${task.output || task.error || ''}`;
+          navigator.clipboard?.writeText(text);
+          toast('已复制子 AI 汇报，可直接粘贴回主 AI 对话');
         }
       };
     });
@@ -678,6 +708,67 @@
     $('#prompt-input').focus();
   }
 
+  function renderDispatchControls() {
+    const isDirect = state.dispatchMode === 'direct';
+    $('#mode-btn-auto')?.classList.toggle('active', !isDirect);
+    $('#mode-btn-direct')?.classList.toggle('active', isDirect);
+    const bar = $('#direct-targets-bar');
+    if (!bar) return;
+    bar.classList.toggle('hidden', !isDirect);
+    if (!state.config) return;
+
+    const validIds = new Set(state.config.subAgents.map((s) => s.id));
+    for (const id of Array.from(state.selectedDirectSubIds)) {
+      if (!validIds.has(id)) state.selectedDirectSubIds.delete(id);
+    }
+    if (isDirect && state.selectedDirectSubIds.size === 0) {
+      const firstEnabled = state.config.subAgents.find((s) => s.enabled) || state.config.subAgents[0];
+      if (firstEnabled) state.selectedDirectSubIds.add(firstEnabled.id);
+    }
+
+    bar.innerHTML = state.config.subAgents.map((s) => {
+      const sel = state.selectedDirectSubIds.has(s.id);
+      return `<button type="button" class="target-pill ${sel ? 'selected' : ''}" data-target-id="${esc(s.id)}">${sel ? '✓ ' : ''}${esc(s.icon || '🤖')} ${esc(s.name)} <span style="opacity:0.65;font-size:10px">(${esc(s.model)})</span></button>`;
+    }).join('');
+
+    bar.querySelectorAll('.target-pill').forEach((btn) => {
+      btn.onclick = () => {
+        const id = btn.dataset.targetId;
+        if (state.selectedDirectSubIds.has(id)) state.selectedDirectSubIds.delete(id);
+        else state.selectedDirectSubIds.add(id);
+        renderDispatchControls();
+      };
+    });
+
+    const input = $('#prompt-input');
+    if (input) {
+      input.placeholder = isDirect
+        ? '直接给选中的子 AI 下达任务，并行执行（不消耗主模型 Token）...'
+        : '向总指挥 AI 下达任务...（Enter 发送，Shift+Enter 换行）';
+    }
+  }
+
+  async function openMcpModal() {
+    try {
+      const info = await api('/api/bridge/info');
+      const cfg = {
+        mcpServers: {
+          'multi-agent-studio': {
+            command: info.nodePath || 'node',
+            args: [info.mcpScriptPath],
+            env: {
+              STUDIO_URL: info.studioUrl || 'http://127.0.0.1:3890'
+            }
+          }
+        }
+      };
+      $('#mcp-config-code').textContent = JSON.stringify(cfg, null, 2);
+      $('#mcp-modal').classList.remove('hidden');
+    } catch (err) {
+      toast(`加载 MCP 配置失败: ${err.message}`, 'err');
+    }
+  }
+
   async function sendPrompt() {
     const input = $('#prompt-input');
     const prompt = input.value.trim();
@@ -685,6 +776,39 @@
     if (!state.currentSession) {
       await createNewSession();
     }
+
+    if (state.dispatchMode === 'direct') {
+      const chosen = (state.config?.subAgents || []).filter((s) => state.selectedDirectSubIds.has(s.id));
+      if (chosen.length === 0) {
+        toast('请至少选择一个要直接调度的子 AI', 'err');
+        return;
+      }
+      input.value = '';
+      try {
+        const res = await api('/api/bridge/dispatch', {
+          method: 'POST',
+          body: JSON.stringify({
+            sessionId: state.currentSession.id,
+            userPrompt: prompt,
+            thought: `你在指挥台中直接向 ${chosen.map((s) => s.name).join('、')} 下达了并行任务`,
+            commanderName: '手动调度（你）',
+            wait: false,
+            autoComplete: true,
+            tasks: chosen.map((s) => ({
+              agentId: s.id,
+              title: prompt.slice(0, 28),
+              instruction: prompt,
+              allowWorkspace: Boolean(state.config?.workspace?.enabled)
+            }))
+          })
+        });
+        setRunningUI(true, res.runId);
+      } catch (err) {
+        toast(err.message, 'err');
+      }
+      return;
+    }
+
     input.value = '';
     try {
       const res = await api(`/api/sessions/${encodeURIComponent(state.currentSession.id)}/run`, {
@@ -722,19 +846,34 @@
       return;
     }
 
-    if (!state.currentSession || data.sessionId !== state.currentSession.id) {
-      if (type === 'run_complete') refreshSessions();
-      return;
-    }
-
     if (type === 'run_start') {
-      state.currentSession.title = data.title;
-      state.currentSession.runs.push(data.run);
+      const isExternal = data.run?.mode === 'external';
+      if (!state.currentSession || state.currentSession.id !== data.sessionId) {
+        state.currentSession = {
+          id: data.sessionId,
+          title: data.title || '新指挥任务',
+          status: 'running',
+          runs: [],
+          usage: { main: {}, sub: {}, byAgent: {} }
+        };
+      }
+      state.currentSession.title = data.title || state.currentSession.title;
+      if (!state.currentSession.runs.some((r) => r.id === data.runId)) {
+        state.currentSession.runs.push(data.run);
+      }
       state.liveAgentStatus = {};
       setRunningUI(true, data.runId);
       refreshSessions();
+      renderHeader();
+      renderTopology();
       renderTimeline();
       scrollTimelineBottom();
+      if (isExternal) toast(`📡 收到新指挥任务：${data.title || '外部任务'}`);
+      return;
+    }
+
+    if (!state.currentSession || data.sessionId !== state.currentSession.id) {
+      if (type === 'run_complete') refreshSessions();
       return;
     }
 
@@ -755,8 +894,13 @@
         else round.mainStep.rawText += data.delta.text;
       }
     } else if (type === 'main_done') {
-      const round = run.rounds.find((r) => r.round === data.round);
-      if (round) round.mainStep = data.mainStep;
+      let round = run.rounds.find((r) => r.round === data.round);
+      if (!round) {
+        round = { round: data.round, mainStep: data.mainStep, tasks: [] };
+        run.rounds.push(round);
+      } else {
+        round.mainStep = data.mainStep;
+      }
       if (data.usage) run.usage = data.usage;
       if (data.sessionUsage) state.currentSession.usage = data.sessionUsage;
       state.liveAgentStatus[state.config.mainAgent.id] = 'done';
@@ -764,9 +908,14 @@
       renderTopology();
       renderRoster();
       renderTimeline();
+      scrollTimelineBottom();
     } else if (type === 'dispatch_created') {
-      const round = run.rounds.find((r) => r.round === data.round);
-      if (round) round.tasks = data.tasks;
+      let round = run.rounds.find((r) => r.round === data.round);
+      if (!round) {
+        round = { round: data.round, mainStep: {}, tasks: [] };
+        run.rounds.push(round);
+      }
+      round.tasks = data.tasks;
       renderTimeline();
       scrollTimelineBottom();
     } else if (type === 'sub_start') {
@@ -850,7 +999,10 @@
             <span class="provider-name">${esc(p.name)}</span>
             <span class="provider-type">${esc(p.type)}</span>
           </div>
-          <button class="btn-mini btn-test-provider" data-provider-id="${esc(p.id)}">测试连通性</button>
+          <div class="provider-box-actions">
+            <button class="btn-mini btn-fetch-models" data-provider-id="${esc(p.id)}">🔄 拉取最新模型</button>
+            <button class="btn-mini btn-test-provider" data-provider-id="${esc(p.id)}">测试连通性</button>
+          </div>
         </div>
         <div class="form-grid">
           ${p.type !== 'codebuddy-cli' && p.type !== 'mock' ? `
@@ -877,6 +1029,46 @@
         <div class="test-result" id="test-res-${esc(p.id)}"></div>
       </div>
     `).join('');
+
+    wrap.querySelectorAll('.btn-fetch-models').forEach((btn) => {
+      btn.onclick = async () => {
+        const pid = btn.dataset.providerId;
+        const box = btn.closest('.provider-box');
+        const resEl = $(`#test-res-${pid}`);
+        resEl.className = 'test-result';
+        resEl.textContent = '正在拉取最新模型列表...';
+        btn.disabled = true;
+        try {
+          await saveSettingsModal(true);
+          const res = await api('/api/providers/fetch-models', {
+            method: 'POST',
+            body: JSON.stringify({ providerId: pid, save: true })
+          });
+          if (res.ok) {
+            if (res.config) {
+              state.config = res.config;
+              renderHeader();
+              renderRoster();
+              renderTopology();
+            }
+            const modelsInput = box?.querySelector('.pv-models');
+            if (modelsInput && Array.isArray(res.models)) {
+              modelsInput.value = res.models.join(', ');
+            }
+            resEl.className = 'test-result ok';
+            resEl.textContent = `✓ 已拉取 ${res.count} 个最新模型并同步到下拉列表`;
+          } else {
+            resEl.className = 'test-result err';
+            resEl.textContent = `✕ 拉取失败：${res.error}`;
+          }
+        } catch (err) {
+          resEl.className = 'test-result err';
+          resEl.textContent = `✕ 拉取失败：${err.message}`;
+        } finally {
+          btn.disabled = false;
+        }
+      };
+    });
 
     wrap.querySelectorAll('.btn-test-provider').forEach((btn) => {
       btn.onclick = async () => {
@@ -994,8 +1186,37 @@
   }
 
   function bindGlobalEvents() {
+    $('#btn-open-mcp').onclick = openMcpModal;
+    $('#btn-copy-mcp').onclick = () => {
+      const text = $('#mcp-config-code').textContent || '';
+      navigator.clipboard?.writeText(text);
+      toast('MCP 配置已复制');
+    };
+    $('#mode-btn-auto').onclick = () => {
+      state.dispatchMode = 'auto';
+      renderDispatchControls();
+    };
+    $('#mode-btn-direct').onclick = () => {
+      state.dispatchMode = 'direct';
+      renderDispatchControls();
+    };
     $('#btn-open-settings').onclick = openSettingsModal;
     $('#btn-save-settings').onclick = () => saveSettingsModal(false);
+    $('#btn-merge-presets').onclick = async () => {
+      try {
+        const res = await api('/api/providers/merge-presets', { method: 'POST' });
+        if (res.config) {
+          state.config = res.config;
+          renderHeader();
+          renderRoster();
+          renderTopology();
+          openSettingsModal();
+          toast('已合并最新主流模型预设');
+        }
+      } catch (err) {
+        toast(`同步预设失败: ${err.message}`, 'err');
+      }
+    };
     $('#btn-new-session').onclick = createNewSession;
     $('#btn-edit-main').onclick = () => openAgentModal('main');
     $('#btn-add-sub').onclick = () => openAgentModal('sub-new');
@@ -1056,6 +1277,7 @@
     renderHeader();
     renderRoster();
     renderTopology();
+    renderDispatchControls();
     await refreshSessions();
     if (state.sessions.length > 0) {
       await loadSession(state.sessions[0].id);

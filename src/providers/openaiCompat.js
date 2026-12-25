@@ -151,4 +151,65 @@ async function callOpenAICompat({ provider, model, systemPrompt, messages, tempe
   };
 }
 
-module.exports = { callOpenAICompat };
+function openaiModelPriority(id) {
+  if (/^(gpt-6|gpt-5|o3|o4|deepseek-v4|deepseek-flash|claude-(opus|sonnet|fable|haiku)-5|gemini-4)/i.test(id)) return 0;
+  if (/^(openai\/gpt-6|anthropic\/claude-.*-5|google\/gemini-4|deepseek\/deepseek)/i.test(id)) return 1;
+  if (/^(gpt-4|deepseek|gemini-3|claude)/i.test(id)) return 2;
+  return 3;
+}
+
+async function fetchOpenAICompatModels(provider) {
+  const baseUrl = String((provider && provider.baseUrl) || '').replace(/\/+$/, '').replace(/\/chat\/completions$/, '');
+  if (!baseUrl) {
+    throw new Error(`供应商「${provider?.name || provider?.id}」未配置 Base URL`);
+  }
+  const apiKey = String((provider && provider.apiKey) || '').trim();
+  const isLocal = /^https?:\/\/(127\.0\.0\.1|localhost)(:\d+)?/i.test(baseUrl);
+  if (!apiKey && !isLocal) {
+    throw new Error(`请先填写「${provider?.name || provider?.id}」的 API Key 再拉取最新模型列表。`);
+  }
+
+  const headers = {};
+  if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+
+  let ids = [];
+  let firstErr = null;
+  try {
+    const res = await fetch(`${baseUrl}/models`, { method: 'GET', headers });
+    if (!res.ok) {
+      const errText = await res.text();
+      throw new Error(`拉取模型列表失败 (${res.status}): ${errText.slice(0, 300)}`);
+    }
+    const json = await res.json();
+    const list = Array.isArray(json.data) ? json.data : (Array.isArray(json.models) ? json.models : []);
+    ids = list.map((m) => String(m.id || m.name || '').trim()).filter(Boolean);
+  } catch (err) {
+    firstErr = err;
+    if (isLocal) {
+      try {
+        const origin = new URL(baseUrl).origin;
+        const ollamaRes = await fetch(`${origin}/api/tags`, { method: 'GET' });
+        if (ollamaRes.ok) {
+          const ollamaJson = await ollamaRes.json();
+          ids = (Array.isArray(ollamaJson.models) ? ollamaJson.models : [])
+            .map((m) => String(m.name || '').trim())
+            .filter(Boolean);
+        }
+      } catch {
+        // throw original error below
+      }
+    }
+    if (ids.length === 0) throw firstErr;
+  }
+
+  const unique = Array.from(new Set(ids));
+  unique.sort((a, b) => {
+    const pa = openaiModelPriority(a);
+    const pb = openaiModelPriority(b);
+    if (pa !== pb) return pa - pb;
+    return a.localeCompare(b);
+  });
+  return unique.slice(0, 300);
+}
+
+module.exports = { callOpenAICompat, fetchOpenAICompatModels };

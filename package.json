@@ -6,6 +6,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
+    "mcp": "node mcp-server.js",
     "test": "node --test tests/core.test.js"
   },
   "engines": {
