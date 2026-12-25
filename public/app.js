@@ -15,6 +15,11 @@
     editingAgent: null, // { mode: 'main' | 'sub-edit' | 'sub-new', id }
     dispatchMode: 'auto', // 'auto' | 'direct'
     selectedDirectSubIds: new Set(),
+    autoScrollTimeline: true,
+    autoScrollInspector: true,
+    sseConnectedOnce: false,
+    _pendingStreamRender: null,
+    _syncingSessionId: null,
     eventSource: null
   };
 
@@ -425,13 +430,28 @@
         const tasksHtml = (r.tasks || []).map((t) => {
           const tTok = Number(t.usage?.inputTokens || 0) + Number(t.usage?.outputTokens || 0);
           const isSel = state.selectedInspect?.kind === 'sub' && state.selectedInspect.taskId === t.taskId;
-          const actionsHtml = (t.actions || []).map((a) => `
+          const actions = Array.isArray(t.actions) ? t.actions : [];
+          const errCount = actions.filter((a) => a.status === 'error' || a.status === 'rejected').length;
+          const recentActions = actions.slice(-6);
+          const overflowHint = actions.length > 6
+            ? `<div class="actions-overflow-hint">已执行 ${actions.length} 步${errCount ? `（含 ${errCount} 次报错重试）` : ''} · 显示最近 6 步，点击查看全部</div>`
+            : '';
+          const actionsHtml = recentActions.map((a) => `
             <div class="action-chip ${esc(a.status)}">
               <span>${a.status === 'done' ? '✓' : (a.status === 'awaiting_approval' ? '⏳' : (a.status === 'running' ? '↻' : '✕'))}</span>
               <strong>${esc(a.tool)}</strong>
               <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${esc(a.summary)}</span>
             </div>
           `).join('');
+          const latestAct = actions.length > 0 ? actions[actions.length - 1] : null;
+          const liveProgressHtml = t.status === 'running'
+            ? `<div class="live-progress-line"><span class="spinner"></span><span style="overflow:hidden;text-overflow:ellipsis">${esc(latestAct
+              ? `${latestAct.status === 'running' ? '正在执行' : (latestAct.status === 'error' ? '报错处理中' : '最新完成')}（第 ${actions.length} 步）：${latestAct.tool} · ${latestAct.summary}`
+              : '正在思考与处理...')}</span></div>`
+            : '';
+          const outputPreview = t.output
+            ? (t.status === 'running' && t.output.length > 600 ? `…\n${t.output.slice(-600)}` : t.output.slice(0, 600))
+            : '';
           return `
             <div class="sub-card ${isSel ? 'selected' : ''}" data-inspect-sub="${esc(t.taskId)}" data-run-id="${esc(run.id)}" data-round="${r.round}" style="--sub-color:${esc(t.color || '#38bdf8')}">
               <div class="step-head">
@@ -446,9 +466,10 @@
               </div>
               <div style="font-weight:600;font-size:12.5px">${esc(t.title)}</div>
               <div class="sub-card-instruction">指令：${esc(t.instruction)}</div>
-              ${actionsHtml ? `<div class="actions-list">${actionsHtml}</div>` : ''}
+              ${liveProgressHtml}
+              ${(overflowHint || actionsHtml) ? `<div class="actions-list">${overflowHint}${actionsHtml}</div>` : ''}
               ${t.error ? `<div style="color:var(--red);font-size:12px">错误：${esc(t.error)}</div>` : ''}
-              ${t.output ? `<div class="sub-card-output fade md">${renderMarkdown(t.output.slice(0, 500))}</div>` : ''}
+              ${outputPreview ? `<div class="sub-card-output ${t.status === 'running' ? '' : 'fade'} md">${renderMarkdown(outputPreview)}</div>` : ''}
               <div class="sub-card-footer">
                 <button class="sub-copy-btn" data-copy-task="${esc(t.taskId)}" data-run-id="${esc(run.id)}" data-round="${r.round}">📋 复制汇报</button>
                 <span style="font-size:11px;color:var(--primary)">点击查看完整对话与动作 ▸</span>
@@ -689,11 +710,13 @@
     const res = await api(`/api/sessions/${encodeURIComponent(id)}`);
     state.currentSession = res.session;
     state.selectedInspect = null;
+    state.autoScrollTimeline = true;
     renderSessionsList();
     renderHeader();
     renderRoster();
     renderTimeline();
     renderInspector();
+    scrollTimelineBottom(true);
   }
 
   async function createNewSession() {
@@ -821,9 +844,57 @@
     }
   }
 
-  function scrollTimelineBottom() {
+  function isNearBottom(el, threshold = 140) {
+    if (!el) return true;
+    return el.scrollHeight - el.scrollTop - el.clientHeight <= threshold;
+  }
+
+  function scrollTimelineBottom(force = false) {
     const sc = $('#timeline-scroll');
-    sc.scrollTop = sc.scrollHeight;
+    const btn = $('#btn-scroll-bottom');
+    if (!sc) return;
+    if (force || state.autoScrollTimeline) {
+      requestAnimationFrame(() => {
+        sc.scrollTop = sc.scrollHeight;
+        if (btn) btn.classList.add('hidden');
+      });
+    } else if (btn) {
+      btn.classList.remove('hidden');
+    }
+  }
+
+  function scrollInspectorBottom(force = false) {
+    const body = $('#inspector-body');
+    if (!body) return;
+    if (force || state.autoScrollInspector) {
+      requestAnimationFrame(() => {
+        body.scrollTop = body.scrollHeight;
+      });
+    }
+  }
+
+  function scheduleStreamRender(taskId) {
+    if (state._pendingStreamRender) return;
+    state._pendingStreamRender = setTimeout(() => {
+      state._pendingStreamRender = null;
+      renderTimeline();
+      if (taskId && state.selectedInspect?.taskId === taskId) {
+        renderInspector();
+        scrollInspectorBottom();
+      }
+      scrollTimelineBottom();
+    }, 120);
+  }
+
+  function autoSyncSession(sessionId) {
+    if (!sessionId || state._syncingSessionId === sessionId) return;
+    state._syncingSessionId = sessionId;
+    loadSession(sessionId)
+      .then(() => refreshSessions())
+      .catch(() => { /* ignore */ })
+      .finally(() => {
+        if (state._syncingSessionId === sessionId) state._syncingSessionId = null;
+      });
   }
 
   function handleSseEvent(ev) {
@@ -874,11 +945,19 @@
 
     if (!state.currentSession || data.sessionId !== state.currentSession.id) {
       if (type === 'run_complete') refreshSessions();
+      else if (data.sessionId && ['main_done', 'dispatch_created', 'sub_start', 'sub_tool_start', 'sub_tool_done', 'sub_done'].includes(type)) {
+        autoSyncSession(data.sessionId);
+      }
       return;
     }
 
     const run = state.currentSession.runs.find((r) => r.id === data.runId);
-    if (!run) return;
+    if (!run) {
+      if (data.sessionId && ['main_done', 'dispatch_created', 'sub_start', 'sub_tool_start', 'sub_tool_done', 'sub_done'].includes(type)) {
+        autoSyncSession(data.sessionId);
+      }
+      return;
+    }
 
     if (type === 'main_start') {
       run.rounds.push({ round: data.round, mainStep: data.mainStep, tasks: [] });
@@ -926,13 +1005,14 @@
       renderTopology();
       renderRoster();
       renderTimeline();
+      scrollTimelineBottom();
     } else if (type === 'sub_delta') {
       const round = run.rounds.find((r) => r.round === data.round);
       const task = round?.tasks.find((t) => t.taskId === data.taskId);
       if (task) {
         if (data.delta.type === 'reasoning') task.reasoning += data.delta.text;
         else task.output += data.delta.text;
-        renderTimeline();
+        scheduleStreamRender(data.taskId);
       }
     } else if (type === 'sub_tool_start' || type === 'sub_tool_done') {
       const round = run.rounds.find((r) => r.round === data.round);
@@ -942,7 +1022,11 @@
         if (ai >= 0) task.actions[ai] = data.action;
         else task.actions.push(data.action);
         renderTimeline();
-        if (state.selectedInspect?.taskId === data.taskId) renderInspector();
+        if (state.selectedInspect?.taskId === data.taskId) {
+          renderInspector();
+          scrollInspectorBottom();
+        }
+        scrollTimelineBottom();
       }
     } else if (type === 'sub_done') {
       const round = run.rounds.find((r) => r.round === data.round);
@@ -955,7 +1039,11 @@
       renderTopology();
       renderRoster();
       renderTimeline();
-      if (state.selectedInspect?.taskId === data.taskId) renderInspector();
+      if (state.selectedInspect?.taskId === data.taskId) {
+        renderInspector();
+        scrollInspectorBottom();
+      }
+      scrollTimelineBottom();
     } else if (type === 'run_complete') {
       run.status = data.status;
       run.finalSummary = data.finalSummary || run.finalSummary;
@@ -978,6 +1066,12 @@
   function connectSse() {
     if (state.eventSource) state.eventSource.close();
     const es = new EventSource('/api/events');
+    es.onopen = () => {
+      if (state.sseConnectedOnce && state.currentSession?.id) {
+        loadSession(state.currentSession.id).catch(() => { /* ignore */ });
+      }
+      state.sseConnectedOnce = true;
+    };
     es.onmessage = (e) => {
       try {
         handleSseEvent(JSON.parse(e.data));
@@ -1227,6 +1321,19 @@
       renderInspector();
       renderTimeline();
     };
+    $('#btn-scroll-bottom').onclick = () => {
+      state.autoScrollTimeline = true;
+      scrollTimelineBottom(true);
+    };
+    $('#timeline-scroll').addEventListener('scroll', () => {
+      const sc = $('#timeline-scroll');
+      const near = isNearBottom(sc);
+      state.autoScrollTimeline = near;
+      if (near) $('#btn-scroll-bottom')?.classList.add('hidden');
+    });
+    $('#inspector-body').addEventListener('scroll', () => {
+      state.autoScrollInspector = isNearBottom($('#inspector-body'), 100);
+    });
 
     $$('.inspector-tabs .tab-btn').forEach((btn) => {
       btn.onclick = () => {

@@ -649,6 +649,7 @@ class Orchestrator extends EventEmitter {
                 actionRecord.status = te.isError ? 'error' : 'done';
                 actionRecord.output = te.output || '';
                 actionRecord.endedAt = Date.now();
+                this.configStore.saveSession(session);
                 this._emitEvent('sub_tool_done', {
                   sessionId: session.id,
                   runId: run.id,
@@ -791,6 +792,7 @@ class Orchestrator extends EventEmitter {
                 actionRecord.endedAt = Date.now();
               }
 
+              this.configStore.saveSession(session);
               this._emitEvent('sub_tool_done', {
                 sessionId: session.id,
                 runId: run.id,
