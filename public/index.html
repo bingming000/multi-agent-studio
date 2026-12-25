@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Multi-Agent Studio · 多模型主从指挥台</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Header Bar -->
+    <header class="topbar">
+      <div class="brand">
+        <div class="brand-logo">⚡</div>
+        <div>
+          <div class="brand-title">Multi-Agent Studio</div>
+          <div class="brand-subtitle">多模型主从指挥台</div>
+        </div>
+        <span id="wb-status-badge" class="status-pill pending" title="本地 WorkBuddy / CodeBuddy CLI 状态">
+          <span class="dot"></span>
+          <span class="label">检测中...</span>
+        </span>
+      </div>
+
+      <div class="topbar-center">
+        <div class="token-meter" title="主模型 vs 子模型 Token 消耗对比">
+          <div class="meter-stat main">
+            <span class="meter-label">主模型</span>
+            <span id="stat-main-tokens" class="meter-value">0</span>
+          </div>
+          <span class="meter-sep">vs</span>
+          <div class="meter-stat sub">
+            <span class="meter-label">子模型</span>
+            <span id="stat-sub-tokens" class="meter-value">0</span>
+          </div>
+          <span id="stat-offload-pct" class="meter-pill" title="由子模型分担的 Token 占比">省流 0%</span>
+        </div>
+
+        <div class="workspace-controls">
+          <label class="mode-switch" title="切换纯协作模式与本地工作区文件/命令权限">
+            <input id="ws-enabled-toggle" type="checkbox" />
+            <span class="switch-track"></span>
+            <span id="ws-mode-label" class="switch-text">纯协作</span>
+          </label>
+          <input id="ws-root-input" class="ws-path-input hidden" type="text" placeholder="工作区根目录路径" title="允许子 AI 操作的根目录" />
+          <label id="ws-approval-wrap" class="ws-check hidden" title="写文件/编辑/运行命令前弹出人工审批">
+            <input id="ws-approval-toggle" type="checkbox" checked />
+            <span>写/命令需审批</span>
+          </label>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button id="btn-open-settings" class="btn btn-ghost">⚙ API 与模型设置</button>
+        <button id="btn-new-session" class="btn btn-primary">+ 新建任务</button>
+      </div>
+    </header>
+
+    <!-- Main 3-Column Body -->
+    <div class="workspace-layout">
+      <!-- Left Sidebar: Hot-Swap Roster & Sessions -->
+      <aside class="sidebar">
+        <div class="sidebar-scroll">
+          <!-- Main Commander Card -->
+          <section class="panel-section">
+            <div class="section-header">
+              <span>👑 主模型（总指挥）</span>
+              <button id="btn-edit-main" class="icon-btn" title="编辑主 AI 系统提示词">✏️</button>
+            </div>
+            <div id="main-agent-card" class="agent-card main-card"></div>
+          </section>
+
+          <!-- Sub-Agents Roster -->
+          <section class="panel-section">
+            <div class="section-header">
+              <span>🤖 子模型编队（执行者）</span>
+              <button id="btn-add-sub" class="btn-mini">+ 新增</button>
+            </div>
+            <div id="sub-agents-list" class="sub-list"></div>
+          </section>
+
+          <!-- Session History -->
+          <section class="panel-section">
+            <div class="section-header">
+              <span>🕘 历史任务</span>
+            </div>
+            <div id="sessions-list" class="sessions-list"></div>
+          </section>
+        </div>
+      </aside>
+
+      <!-- Center Main Stage -->
+      <main class="main-stage">
+        <!-- Live Topology Bar -->
+        <div class="topology-bar">
+          <div id="topology-canvas" class="topology-canvas"></div>
+        </div>
+
+        <!-- Orchestration Timeline -->
+        <div id="timeline-scroll" class="timeline-scroll">
+          <div id="timeline" class="timeline"></div>
+        </div>
+
+        <!-- Bottom Composer -->
+        <footer class="composer-wrap">
+          <div class="quick-chips">
+            <button class="chip" data-prompt="请让架构分析师和代码工程师协作，设计一个轻量级本地待办清单 Web 应用的模块架构与核心代码，最后让质检员审查潜在风险并由你汇总。">💡 协同设计待办应用</button>
+            <button class="chip" data-prompt="帮我拆解如何用 DeepSeek Flash 做低成本日常编程助手、主模型只负责规划和验收的最佳工作流，给出可落地的提示词模板。">💰 省 Token 工作流方案</button>
+            <button class="chip" data-prompt="请分析当前工作区目录的文件结构，找出主要模块并给出改进建议。（若需读文件请先开启上方工作区模式）">📁 分析当前目录结构</button>
+          </div>
+          <div class="composer">
+            <textarea id="prompt-input" rows="2" placeholder="向总指挥 AI 下达任务...（Enter 发送，Shift+Enter 换行）"></textarea>
+            <div class="composer-btns">
+              <button id="btn-stop" class="btn btn-danger hidden">■ 停止</button>
+              <button id="btn-send" class="btn btn-primary">发送指令 ↵</button>
+            </div>
+          </div>
+        </footer>
+      </main>
+
+      <!-- Right Inspector Drawer -->
+      <aside id="inspector" class="inspector hidden">
+        <div class="inspector-header">
+          <div>
+            <div id="inspector-title" class="inspector-title">详情显微镜</div>
+            <div id="inspector-subtitle" class="inspector-subtitle">点击时间线中的卡片查看完整对话与动作</div>
+          </div>
+          <button id="btn-close-inspector" class="icon-btn" title="收起详情面板">✕</button>
+        </div>
+        <div class="inspector-tabs">
+          <button class="tab-btn active" data-tab="instruction">指令</button>
+          <button class="tab-btn" data-tab="trace">推理与对话</button>
+          <button class="tab-btn" data-tab="actions">执行动作</button>
+          <button class="tab-btn" data-tab="usage">用量</button>
+        </div>
+        <div id="inspector-body" class="inspector-body"></div>
+      </aside>
+    </div>
+  </div>
+
+  <!-- Settings Modal: Providers & API Keys -->
+  <div id="settings-modal" class="modal-backdrop hidden">
+    <div class="modal modal-lg">
+      <div class="modal-header">
+        <h2>⚙ API 与模型供应商设置</h2>
+        <button class="icon-btn" data-close-modal="settings-modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <p class="modal-hint">
+          💡 本地 <strong>WorkBuddy / CodeBuddy CLI</strong> 已自动接入，无需填写 Key 即可直接调用 <code>deepseek-v4-pro</code>、<code>deepseek-v4.1-flash</code>、<code>kimi-k3.2-flash</code> 等模型。所有 Key 仅保存在本机 <code>data/config.json</code> 中。
+        </p>
+        <div id="providers-editor" class="providers-editor"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="btn btn-ghost" data-close-modal="settings-modal">取消</button>
+        <button id="btn-save-settings" class="btn btn-primary">保存设置</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Agent Editor Modal -->
+  <div id="agent-modal" class="modal-backdrop hidden">
+    <div class="modal">
+      <div class="modal-header">
+        <h2 id="agent-modal-title">编辑 AI 角色</h2>
+        <button class="icon-btn" data-close-modal="agent-modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-grid">
+          <label class="form-field">
+            <span>名称</span>
+            <input id="am-name" type="text" />
+          </label>
+          <label class="form-field">
+            <span>角色标识 (Role)</span>
+            <input id="am-role" type="text" />
+          </label>
+          <label class="form-field">
+            <span>图标</span>
+            <input id="am-icon" type="text" maxlength="4" />
+          </label>
+          <label class="form-field">
+            <span>强调色</span>
+            <input id="am-color" type="color" />
+          </label>
+          <label class="form-field">
+            <span>供应商</span>
+            <select id="am-provider"></select>
+          </label>
+          <label class="form-field">
+            <span>模型</span>
+            <select id="am-model"></select>
+          </label>
+          <label id="am-desc-wrap" class="form-field full">
+            <span>擅长领域（主 AI 根据这段描述决定是否派单给它）</span>
+            <input id="am-desc" type="text" placeholder="例如：擅长写前端代码、重构与修复 bug" />
+          </label>
+          <label class="form-field full">
+            <span>系统提示词 (System Prompt)</span>
+            <textarea id="am-prompt" rows="4"></textarea>
+          </label>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button id="btn-delete-agent" class="btn btn-danger-outline hidden" style="margin-right:auto">删除子 AI</button>
+        <button class="btn btn-ghost" data-close-modal="agent-modal">取消</button>
+        <button id="btn-save-agent" class="btn btn-primary">保存角色</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container"></div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

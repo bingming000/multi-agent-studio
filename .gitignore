@@ -1,0 +1,14 @@
+# Local runtime data (API keys, session history, temp files)
+data/
+
+# Dependencies
+node_modules/
+
+# Environment variables
+.env
+.env.*
+
+# Logs & OS files
+*.log
+.DS_Store
+Thumbs.db

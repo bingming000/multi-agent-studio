@@ -1,0 +1,14 @@
+{
+  "name": "multi-agent-studio",
+  "version": "1.0.0",
+  "description": "多模型主从指挥台 - 整合 WorkBuddy/CodeBuddy CLI (DeepSeek/Kimi/Qwen/GLM)、Gemini API、DeepSeek 官方 API 与自定义中转站",
+  "type": "commonjs",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test tests/core.test.js"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}
